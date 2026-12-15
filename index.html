@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FISDAP Workout</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eef1f4;color:#17212b;font-family:Arial,Helvetica,sans-serif}
+.top{background:#174a6b;color:#fff;padding:14px 16px}.top a{color:#cfe8f7}.top h1{margin:6px 0 2px;font-size:26px}.top p{margin:0;font-size:13px;color:#cfe8f7}
+.wrap{max-width:980px;margin:0 auto;padding:16px 12px 60px}
+.card{background:#fff;border:1px solid #c7d0d8;border-radius:6px;padding:14px;margin:12px 0}
+h2{font-size:18px;margin:2px 0 10px;color:#174a6b}h3{font-size:15px;margin:10px 0 6px}
+label{display:block;font-size:12px;font-weight:bold;color:#44515c;margin:8px 0 3px}
+input,select,textarea{width:100%;padding:9px;border:1px solid #aeb9c2;border-radius:4px;font-size:16px;background:#fff}
+textarea{min-height:64px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+button{padding:10px 14px;border:0;border-radius:4px;background:#174a6b;color:#fff;font-size:15px;cursor:pointer;margin:4px 4px 4px 0}
+button.alt{background:#5b6b77}button.danger{background:#9b2c2c}button.good{background:#23704a}button:disabled{opacity:.45}
+.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.muted{color:#66737d;font-size:13px}
+.badge{display:inline-block;padding:2px 8px;border-radius:10px;background:#dcebf5;font-size:12px;font-weight:bold}
+.badge.locked{background:#d8ecdf}.session{cursor:pointer}.session:hover{border-color:#174a6b}
+.exercise{border-left:5px solid #2b7a9e}.sets{overflow-x:auto}table{border-collapse:collapse;width:100%;min-width:560px}
+th,td{border:1px solid #d2dae0;padding:5px;text-align:left;font-size:13px}th{background:#e7eef3}
+td input{padding:7px;font-size:15px}.hidden{display:none}.msg{font-weight:bold;color:#23704a;min-height:20px}
+details{margin:8px 0}summary{cursor:pointer;font-weight:bold;padding:8px 0}
+</style></head><body>
+<header class="top"><a href="https://damonigraham427-ship-it.github.io/exams/exams.html?page=4">&#8962; Main portal</a>
+<h1>FISDAP Workout</h1><p>Shift = session &middot; Patient = exercise</p></header>
+<main class="wrap">
+<p class="msg" id="msg" role="status"></p>
+<section id="home">
+ <div class="card"><h2>Shifts</h2>
+  <button id="newSession">+ New shift</button>
+  <div class="grid">
+   <div><label>Search</label><input id="q" placeholder="Exercise, place, note"></div>
+   <div><label>Category</label><select id="catFilter"><option value="">All</option></select></div>
+   <div><label>Status</label><select id="statusFilter"><option value="">All</option><option value="draft">Draft</option><option value="locked">Locked</option></select></div>
+  </div>
+  <div id="sessions"></div>
+ </div>
+ <div class="card"><h2>Progress by exercise</h2><div id="progress"></div></div>
+ <p class="muted" id="storageNote">Saved on this device.</p>
+</section>
+
+<section id="editor" class="hidden">
+ <div class="card"><h2>Shift</h2><span class="badge" id="statusBadge"></span>
+  <div class="grid">
+   <div><label>Date</label><input type="date" id="date"></div>
+   <div><label>Start</label><input type="time" id="start"></div>
+   <div><label>End</label><input type="time" id="end"></div>
+   <div><label>Location</label><input id="location" placeholder="Gym"></div>
+  </div>
+  <label>Shift narrative</label><textarea id="narrative" placeholder="What happened"></textarea>
+ </div>
+ <div id="exercises"></div>
+ <div class="card">
+  <button id="addExercise">+ Exercise</button>
+  <button class="good" id="save">Save draft</button>
+  <button id="lock">Lock / submit</button>
+  <button class="alt" id="unlock">Unlock</button>
+  <button class="danger" id="deleteSession">Delete shift</button>
+  <button class="alt" id="back">Back</button>
+ </div>
+</section>
+</main>
+<script>
+"use strict";
+const KEY="fisdapWorkoutV1";
+const CATS=["Upper Body","Abdominal","Lower Body","Running"];
+let data=load(), currentId=null;
+function load(){try{const d=JSON.parse(localStorage.getItem(KEY));if(d&&Array.isArray(d.sessions))return d}catch(e){}return{sessions:[]}}
+function persist(){localStorage.setItem(KEY,JSON.stringify(data))}
+function id(){return Date.now().toString(36)+Math.random().toString(36).slice(2,8)}
+function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+function msg(t){document.getElementById("msg").textContent=t;setTimeout(()=>document.getElementById("msg").textContent="",3000)}
+function current(){return data.sessions.find(s=>s.id===currentId)}
+const catFilter=document.getElementById("catFilter");
+CATS.forEach(c=>{const o=document.createElement("option");o.value=c;o.textContent=c;catFilter.appendChild(o)});
+
+function renderHome(){
+ document.getElementById("home").classList.remove("hidden");
+ document.getElementById("editor").classList.add("hidden");
+ const q=document.getElementById("q").value.toLowerCase(), cat=catFilter.value, st=document.getElementById("statusFilter").value;
+ const list=data.sessions.filter(s=>(!st||s.status===st)&&(!cat||s.exercises.some(e=>e.category===cat))&&(!q||JSON.stringify(s).toLowerCase().includes(q)))
+  .sort((a,b)=>(b.date+b.start).localeCompare(a.date+a.start));
+ document.getElementById("sessions").innerHTML=list.length?list.map(s=>
+  `<div class="card session" data-open="${s.id}"><b>${esc(s.date||"No date")}</b> ${esc(s.start)}${s.end?"–"+esc(s.end):""}
+   <span class="badge ${s.status}">${s.status}</span><br><span class="muted">${esc(s.location||"")} · ${s.exercises.length} exercise(s): ${esc(s.exercises.map(e=>e.name).filter(Boolean).join(", "))}</span></div>`).join("")
+  :'<p class="muted">No shifts yet.</p>';
+ document.querySelectorAll("[data-open]").forEach(el=>el.onclick=()=>openSession(el.dataset.open));
+ renderProgress();
+}
+function renderProgress(){
+ const map={};
+ data.sessions.forEach(s=>s.exercises.forEach(e=>{if(!e.name)return;const k=e.category+"|"+e.name;
+  map[k]=map[k]||{category:e.category,name:e.name,sessions:0,sets:0,reps:0,bestWeight:0,last:""};
+  const m=map[k];m.sessions++;m.last=s.date>m.last?s.date:m.last;
+  e.sets.forEach(r=>{m.sets++;m.reps+=Number(r.reps)||0;m.bestWeight=Math.max(m.bestWeight,Number(r.weight)||0)})}));
+ const rows=Object.values(map).sort((a,b)=>a.category.localeCompare(b.category)||a.name.localeCompare(b.name));
+ document.getElementById("progress").innerHTML=rows.length?`<div class="sets"><table><tr><th>Category</th><th>Exercise</th><th>Shifts</th><th>Sets</th><th>Reps</th><th>Best weight</th><th>Last</th></tr>${
+  rows.map(r=>`<tr><td>${esc(r.category)}</td><td>${esc(r.name)}</td><td>${r.sessions}</td><td>${r.sets}</td><td>${r.reps||""}</td><td>${r.bestWeight||""}</td><td>${esc(r.last)}</td></tr>`).join("")}</table></div>`
+  :'<p class="muted">No exercises yet.</p>';
+}
+function newExercise(){return{id:id(),category:"Upper Body",name:"",sets:[{reps:"",weight:"",time:"",distance:""}],notes:"",comments:""}}
+function openSession(sid){
+ currentId=sid;const s=current();if(!s)return;
+ document.getElementById("home").classList.add("hidden");document.getElementById("editor").classList.remove("hidden");
+ ["date","start","end","location","narrative"].forEach(f=>document.getElementById(f).value=s[f]||"");
+ renderEditor();
+}
+function collect(){
+ const s=current();if(!s)return;
+ ["date","start","end","location","narrative"].forEach(f=>s[f]=document.getElementById(f).value);
+ s.exercises=[...document.querySelectorAll(".exercise")].map(card=>({
+  id:card.dataset.id,category:card.querySelector(".e-cat").value,name:card.querySelector(".e-name").value.trim(),
+  sets:[...card.querySelectorAll("tbody tr")].map(r=>({reps:r.querySelector(".s-reps").value,weight:r.querySelector(".s-weight").value,time:r.querySelector(".s-time").value,distance:r.querySelector(".s-distance").value})),
+  notes:card.querySelector(".e-notes").value,comments:card.querySelector(".e-comments").value}));
+}
+function renderEditor(){
+ const s=current(), locked=s.status==="locked";
+ const b=document.getElementById("statusBadge");b.textContent=s.status;b.className="badge "+s.status;
+ document.getElementById("exercises").innerHTML=s.exercises.map((e,i)=>`
+ <div class="card exercise" data-id="${e.id}"><h2>Patient ${i+1} — Exercise</h2>
+  <div class="grid"><div><label>Category</label><select class="e-cat">${CATS.map(c=>`<option ${c===e.category?"selected":""}>${c}</option>`).join("")}</select></div>
+  <div><label>Exercise</label><input class="e-name" value="${esc(e.name)}" placeholder="Bench press"></div></div>
+  <h3>Vitals — sets</h3><div class="sets"><table><thead><tr><th>Set</th><th>Reps</th><th>Weight</th><th>Time</th><th>Distance</th><th></th></tr></thead><tbody>
+  ${e.sets.map((r,j)=>`<tr><td>${j+1}</td><td><input class="s-reps" inputmode="decimal" value="${esc(r.reps)}"></td><td><input class="s-weight" inputmode="decimal" value="${esc(r.weight)}"></td><td><input class="s-time" value="${esc(r.time)}" placeholder="10:00"></td><td><input class="s-distance" value="${esc(r.distance)}" placeholder="1 mi"></td><td><button class="alt del-set" type="button">×</button></td></tr>`).join("")}
+  </tbody></table></div>
+  <button class="alt add-set" type="button">+ Set</button>
+  <label>Progress notes</label><textarea class="e-notes">${esc(e.notes)}</textarea>
+  <label>Personal comments</label><textarea class="e-comments">${esc(e.comments)}</textarea>
+  <button class="danger del-ex" type="button">Delete exercise</button></div>`).join("");
+ document.querySelectorAll(".add-set").forEach((btn,i)=>btn.onclick=()=>{collect();current().exercises[i].sets.push({reps:"",weight:"",time:"",distance:""});renderEditor()});
+ document.querySelectorAll(".del-ex").forEach((btn,i)=>btn.onclick=()=>{collect();current().exercises.splice(i,1);renderEditor()});
+ document.querySelectorAll(".exercise").forEach((card,i)=>card.querySelectorAll(".del-set").forEach((btn,j)=>btn.onclick=()=>{collect();current().exercises[i].sets.splice(j,1);renderEditor()}));
+ document.querySelectorAll("#editor input,#editor select,#editor textarea").forEach(el=>el.disabled=locked);
+ document.querySelectorAll("#editor .add-set,#editor .del-set,#editor .del-ex").forEach(el=>el.disabled=locked);
+ document.getElementById("addExercise").disabled=locked;
+ document.getElementById("save").disabled=locked;
+ document.getElementById("lock").disabled=locked;
+ document.getElementById("unlock").disabled=!locked;
+}
+document.getElementById("newSession").onclick=()=>{
+ const s={id:id(),date:new Date().toISOString().slice(0,10),start:"",end:"",location:"",narrative:"",status:"draft",exercises:[newExercise()]};
+ data.sessions.push(s);persist();openSession(s.id)};
+document.getElementById("addExercise").onclick=()=>{collect();current().exercises.push(newExercise());renderEditor()};
+document.getElementById("save").onclick=()=>{collect();current().status="draft";persist();renderEditor();msg("Draft saved.")};
+document.getElementById("lock").onclick=()=>{collect();current().status="locked";persist();renderEditor();msg("Locked.")};
+document.getElementById("unlock").onclick=()=>{current().status="draft";persist();renderEditor();msg("Unlocked.")};
+document.getElementById("deleteSession").onclick=()=>{if(!confirm("Delete this shift?"))return;data.sessions=data.sessions.filter(s=>s.id!==currentId);currentId=null;persist();renderHome();msg("Deleted.")};
+document.getElementById("back").onclick=()=>{if(current()&&current().status!=="locked"){collect();persist()}renderHome()};
+["q","catFilter","statusFilter"].forEach(i=>document.getElementById(i).addEventListener("input",renderHome));
+renderHome();
+</script></body></html>
