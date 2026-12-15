@@ -91,7 +91,7 @@ function renderProgress(){
  data.sessions.forEach(s=>s.exercises.forEach(e=>{if(!e.name)return;const k=e.category+"|"+e.name;
   map[k]=map[k]||{category:e.category,name:e.name,sessions:0,sets:0,reps:0,bestWeight:0,last:""};
   const m=map[k];m.sessions++;m.last=s.date>m.last?s.date:m.last;
-  e.sets.forEach(r=>{m.sets++;m.reps+=Number(r.reps)||0;m.bestWeight=Math.max(m.bestWeight,Number(r.weight)||0)})}));
+  e.sets.forEach(r=>{m.sets++;m.reps+=parseFloat(r.reps)||0;m.bestWeight=Math.max(m.bestWeight,parseFloat(r.weight)||0)})}));
  const rows=Object.values(map).sort((a,b)=>a.category.localeCompare(b.category)||a.name.localeCompare(b.name));
  document.getElementById("progress").innerHTML=rows.length?`<div class="sets"><table><tr><th>Category</th><th>Exercise</th><th>Shifts</th><th>Sets</th><th>Reps</th><th>Best weight</th><th>Last</th></tr>${
   rows.map(r=>`<tr><td>${esc(r.category)}</td><td>${esc(r.name)}</td><td>${r.sessions}</td><td>${r.sets}</td><td>${r.reps||""}</td><td>${r.bestWeight||""}</td><td>${esc(r.last)}</td></tr>`).join("")}</table></div>`
@@ -137,7 +137,7 @@ function renderEditor(){
  document.getElementById("unlock").disabled=!locked;
 }
 document.getElementById("newSession").onclick=()=>{
- const s={id:id(),date:new Date().toISOString().slice(0,10),start:"",end:"",location:"",narrative:"",status:"draft",exercises:[newExercise()]};
+ const s={id:id(),date:new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10),start:"",end:"",location:"",narrative:"",status:"draft",exercises:[newExercise()]};
  data.sessions.push(s);persist();openSession(s.id)};
 document.getElementById("addExercise").onclick=()=>{collect();current().exercises.push(newExercise());renderEditor()};
 document.getElementById("save").onclick=()=>{collect();current().status="draft";persist();renderEditor();msg("Draft saved.")};
