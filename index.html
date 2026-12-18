@@ -184,6 +184,7 @@ const FORMATS={multi:"Multi-Perspective",free:"Free text",SOAP:"SOAP",CHART:"CHA
 const FORMATPARTS={SOAP:[["S","Subjective"],["O","Objective"],["A","Assessment"],["P","Plan"]],CHART:[["C","Chief focus"],["H","History / context"],["A","Assessment"],["Rx","Sets / interventions"],["T","Trend / response"]],DCHARTI:[["D","Plan"],["C","Chief focus"],["H","Context / history"],["A","Assessment / form check"],["Rx","Sets performed"],["T","Cooldown / finish"],["I","Impression / conclusion and next step"]],free:[["text","Narrative"]]};
 const DEFAULTALIASES={bp:"bench press",bench:"bench press",benchpress:"bench press","bench press":"bench press",ohp:"overhead press","military press":"overhead press",rdl:"romanian deadlift",db:"dumbbell",bb:"barbell"};
 let data=null,currentId=null,corruptInfo=null,persistError=false,saveTimer=null,lastSavedAt=null,isNewShift=false;
+const newShiftIds=new Set(); /* ids of shifts created via "+ New shift" in THIS page session only; never persisted, so pre-existing drafts are never auto-removed */
 let ui={tab:"shifts",sides:{},openGroups:{},spread:false,readerSides:{}};
 try{const u=JSON.parse(localStorage.getItem(UIKEY));if(u&&typeof u==="object")ui=Object.assign(ui,u)}catch(e){}
 function saveUI(){try{localStorage.setItem(UIKEY,JSON.stringify(ui))}catch(e){}}
@@ -524,7 +525,7 @@ function renderEditor(){const s=current();if(!s)return;const sec=document.getEle
  const sp=document.getElementById("spreadTgl");if(sp)sp.onchange=()=>{ui.spread=sp.checked;saveUI();renderEditor()};
  $all("details[data-group]",sec).forEach(d=>d.addEventListener("toggle",()=>{ui.openGroups[d.dataset.group]=d.open;saveUI()}));
 }
-function openSession(sid){const s=data.sessions.find(x=>x.id===sid);if(!s)return;currentId=sid;isNewShift=false;if(s.status==="locked")renderReader();else renderEditor()}
+function openSession(sid){const s=data.sessions.find(x=>x.id===sid);if(!s)return;currentId=sid;isNewShift=newShiftIds.has(sid);if(s.status==="locked")renderReader();else renderEditor()}
 
 /* ================= READER + PRINT ================= */
 function kvHTML(pairs){return`<div class="kv">${pairs.filter(p=>p[1]!=null&&p[1]!=="").map(p=>`<div><b>${esc(p[0])}</b>${esc(p[1])}</div>`).join("")}</div>`}
@@ -565,8 +566,38 @@ function doLock(overridden){const s=current();if(!s)return;const qa=qaCheck(s,da
 function showQA(){const s=current();if(!s)return;refreshComposed(s);const qa=qaCheck(s,data);const p=document.getElementById("qaPanel");const gotoBtn=f=>f?` <button class="small alt" data-act="gotofield" data-f="${esc(f)}">Go to field</button>`:"";
  p.innerHTML=`<h3>QA check</h3>${qa.errors.map(e=>`<div class="qa-err"><b>Error:</b> ${esc(e.text)}${gotoBtn(e.field)}</div>`).join("")}${qa.warnings.map(w=>`<div class="qa-warn"><b>Warning:</b> ${esc(w.text)}${gotoBtn(w.field)}</div>`).join("")}${!qa.errors.length&&!qa.warnings.length?'<p class="muted">No errors or warnings.</p>':""}${!qa.errors.length?(qa.warnings.length?`<button class="warn" data-act="lockanyway">Lock anyway (records ${qa.warnings.length} overridden warning(s))</button>`:`<button class="good" data-act="locknow">Lock now</button>`):'<p class="muted">Fix the errors above before locking.</p>'}`;
  p.scrollIntoView({behavior:"smooth",block:"center"})}
-function shiftIsEmpty(s){return!s.exercises.some(e=>e.name||e.sets.some(r=>[r.reps,r.weight,r.time,r.distance].some(v=>String(v||"").trim())))&&!s.narrative&&!backHasContent(s.backNarrative)&&!s.location}
-function goBackHome(){const s=current();if(s&&s.status!=="locked"){if(isNewShift&&shiftIsEmpty(s)){data.sessions=data.sessions.filter(x=>x.id!==s.id)}else{persist()}}isNewShift=false;currentId=null;showTab("shifts")}
+/* ---- effective emptiness (spec §3.15): content only, date is NOT judged ---- */
+function hasText(v){return typeof v==="string"&&v.trim()!==""}
+function hasNum(v){return v!==null&&v!==undefined&&v!==""}
+function backIsDefault(bn){if(!bn)return true;if(bn.format&&bn.format!=="multi")return false;if(hasText(bn.composedText))return false;return !backHasContent(bn)}
+function setIsBlank(r){if(!r)return true;
+ if([r.reps,r.weight,r.time,r.distance].some(v=>hasText(String(v??""))))return false;
+ if(hasText(r.restInterval)||hasText(r.tempoNotes))return false;
+ if(hasNum(r.attempts)||hasNum(r.rpe)||hasNum(r.rir)||hasNum(r.hr))return false;
+ if(r.completed!==null&&r.completed!==undefined)return false;
+ if(r.formOk!==null&&r.formOk!==undefined)return false;
+ if(r.setType&&r.setType!=="working")return false;
+ return true}
+function exerciseIsBlank(e){if(!e)return true;
+ if(hasText(e.name)||hasText(e.notes)||hasText(e.comments)||hasText(e.chiefFocus)||hasText(e.primaryImpression)||hasText(e.examNotes)||hasText(e.independence))return false;
+ if(e.category&&e.category!=="Upper Body")return false; /* default category of a fresh exercise */
+ if(e.canonicalId)return false;
+ if((e.secondaryImpressions||[]).some(hasText))return false;
+ if(e.performedExam!==null&&e.performedExam!==undefined)return false;
+ if(e.locked)return false;
+ if(e.narrativeFormat&&e.narrativeFormat!=="free")return false;
+ if(e.narrativeParts&&Object.values(e.narrativeParts).some(v=>hasText(String(v??""))))return false;
+ const b=e.baseline||{};if(hasNum(b.rpe)||hasNum(b.hr)||hasNum(b.soreness)||hasText(b.notes))return false;
+ if(!backIsDefault(e.backNarrative))return false;
+ return (e.sets||[]).every(setIsBlank)}
+function signoffIsBlank(so){if(!so)return true;return !hasNum(so.rating)&&!hasText(so.wentWell)&&!hasText(so.improve)&&!hasText(so.nextPlan)&&!hasText(so.signedAt)}
+function shiftIsEmpty(s){if(!s)return true;
+ for(const f of["start","end","location","narrative","shiftType","partner","plan","bodyWeight","fueling","environment","warmupProtocol","tightnessPainNotes"])if(hasText(s[f]))return false;
+ if(hasNum(s.readiness)||hasNum(s.sleepHours)||hasNum(s.soreness))return false;
+ if(!signoffIsBlank(s.signoff))return false;
+ if(!backIsDefault(s.backNarrative))return false;
+ return (s.exercises||[]).every(exerciseIsBlank)}
+function goBackHome(){const s=current();if(s&&s.status!=="locked"){if((isNewShift||newShiftIds.has(s.id))&&shiftIsEmpty(s)){data.sessions=data.sessions.filter(x=>x.id!==s.id);newShiftIds.delete(s.id);persist()}else{persist()}}isNewShift=false;currentId=null;showTab("shifts")}
 function findEx(eid){const s=current();return s?s.exercises.find(e=>e.id===eid):null}
 /* global click delegation */
 document.addEventListener("click",ev=>{const el=ev.target.closest("[data-act]");if(!el)return;const act=el.dataset.act;const s=current();
@@ -621,7 +652,7 @@ $all("#mainTabs button").forEach(b=>b.onclick=()=>{currentId=null;showTab(b.data
 document.getElementById("incDrafts").addEventListener("change",renderProgressTab);
 ["rcTarget","rcWindow"].forEach(i=>document.getElementById(i).addEventListener("change",()=>{data.recallSettings.targetDays=+document.getElementById("rcTarget").value||30;data.recallSettings.windowDays=+document.getElementById("rcWindow").value||0;persist();renderRecall()}));
 ["rcFilter","rcTag","rcCat","rcText","rcMonth"].forEach(i=>document.getElementById(i).addEventListener("input",renderRecall));
-document.getElementById("newSession").onclick=()=>{const s=defaultShift();s.exercises=[defaultExercise()];s.createdAt=nowISO();data.sessions.push(s);isNewShift=true;persist();openSession(s.id)};
+document.getElementById("newSession").onclick=()=>{const s=defaultShift();s.exercises=[defaultExercise()];s.createdAt=nowISO();data.sessions.push(s);newShiftIds.add(s.id);isNewShift=true;persist();openSession(s.id)};
 document.getElementById("repeatLast").onclick=()=>{const sorted=data.sessions.slice().sort((a,b)=>(b.date+b.start).localeCompare(a.date+a.start));if(!sorted.length){msg("No session to repeat.");return}const src=sorted[0];const s=clone(src);s.id=id();s.date=todayStr();s.status="draft";s.createdAt=nowISO();s.updatedAt=null;s.reviews=[];s.qa=null;s.signoff=null;s.audit=[{at:nowISO(),action:"edit",reason:"repeat last session"}];s.exercises.forEach(e=>{e.id=id()});data.sessions.push(s);isNewShift=false;persist();openSession(s.id);msg("Repeated last session as editable draft.")};
 document.getElementById("sbBack").onclick=goBackHome;
 document.getElementById("sbLock").onclick=()=>{const s=current();if(s)showQA()};
@@ -642,7 +673,7 @@ document.getElementById("addGoal").onclick=()=>{const t=parseFloat(document.getE
 $all("[data-tpl]").forEach(b=>b.onclick=()=>{const tpl=b.dataset.tpl;const g=tpl==="shifts"?{title:"3 shifts per week",metric:"shifts",scope:"",target:3,period:"week"}:tpl==="run"?{title:"10 mi running per week",metric:"runningDistance",scope:"",target:10,period:"week"}:{title:"25 locked shifts total",metric:"totalLocked",scope:"",target:25,period:"total"};data.goals.push(Object.assign({id:id(),startDate:todayStr(),endDate:null,countOnlyLocked:true},g));persist();renderSettings();msg("Goal template added.")});
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden")persist()});
 window.addEventListener("pagehide",()=>persist());
-window.FW={KEY,esc,loadStore,normalizeStore,normBack,normShift,normExercise,defaultStore,defaultShift,defaultExercise,parseWeight,parseTime,parseDistance,fmtPace,fmtTime,durationMin,fmtDuration,normalizeName,similarity,suggestCanonical,canonicalKeyOf,canonicalNameOf,autocompleteNames,exerciseMetrics,sessionMetrics,progressRows,prFlags,trendArrow,nextTarget,qaCheck,searchSessions,sessionUserText,recallSets,addDays,dateDays,backHas,lessonsLearned,thenVsNow,cmpRow,goalProgress,storeToCSV,mergeImport,composeBack,extractTags,allTagsOf,setsSummary,refreshComposed,exportJSON,exportCSV,getData:()=>data,setData:d=>{data=d}};
+window.FW={KEY,esc,loadStore,normalizeStore,normBack,normShift,normExercise,defaultStore,defaultShift,defaultExercise,parseWeight,parseTime,parseDistance,fmtPace,fmtTime,durationMin,fmtDuration,normalizeName,similarity,suggestCanonical,canonicalKeyOf,canonicalNameOf,autocompleteNames,exerciseMetrics,sessionMetrics,progressRows,prFlags,trendArrow,nextTarget,qaCheck,searchSessions,sessionUserText,recallSets,addDays,dateDays,backHas,lessonsLearned,thenVsNow,cmpRow,goalProgress,storeToCSV,mergeImport,composeBack,extractTags,allTagsOf,setsSummary,refreshComposed,exportJSON,exportCSV,shiftIsEmpty,exerciseIsBlank,setIsBlank,getData:()=>data,setData:d=>{data=d}};
 renderHome();
 </script>
 </body></html>
